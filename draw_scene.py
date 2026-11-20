@@ -4,6 +4,7 @@ The controller loads this module only for simulation. ROS messages are imported
 only when a DrawScene is created or published.
 """
 
+import math
 import xml.etree.ElementTree as ET
 
 from so101_control import cell_center
@@ -43,6 +44,8 @@ def robot_description_with_pen(urdf_text, config):
         ("nib", 0.001, length*0.2, length*0.9, "0.05 0.05 0.05 1"),
         ("holder", 0.006, length*0.15, length*0.075, "0.25 0.25 0.3 1"),
     ]:
+        if size == 0:
+            continue
         visual = ET.SubElement(pen, "visual", name=name)
         ET.SubElement(visual, "origin", xyz=f"0 0 {offset}", rpy="0 0 0")
         geometry = ET.SubElement(visual, "geometry")
@@ -153,13 +156,24 @@ class DrawScene:
 
         cell_size = self.config["board_cell_size_m"]
         for i, stroke in enumerate(self.strokes):
-            line = marker(i+1, Marker.LINE_STRIP, (0.05, 0.25, 1.0, 1.0))
+            line = marker(i+1, Marker.TRIANGLE_LIST, (0.05, 0.25, 1.0, 1.0))
             # Separate namespace prevents ink IDs overlapping labels/highlight.
             line.ns = "ink"
             if len(stroke) < 2:
                 line.action = Marker.DELETE
-            line.scale.x = 0.0015
-            line.points = [Point(x=p[0], y=p[1], z=p[2]+0.001) for p in stroke]
+            # Give ink a fixed width in the board plane for every camera angle.
+            line.scale.x = line.scale.y = line.scale.z = 1.0
+            for a, b in zip(stroke, stroke[1:]):
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                length = math.hypot(dx, dy)
+                if length < 1e-9:
+                    continue
+                nx, ny = -dy * 0.00075 / length, dx * 0.00075 / length
+                corners = [
+                    Point(x=p[0]+side*nx, y=p[1]+side*ny, z=p[2]+0.001)
+                    for p, side in ((a, -1), (b, -1), (b, 1), (a, 1))
+                ]
+                line.points.extend(corners[j] for j in (0, 1, 2, 0, 2, 3))
         cells, _ = board_geometry(self.config)
         if "target_cell" in self.config:
             cx, cy, cz = self.config["center_m"]

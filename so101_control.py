@@ -36,12 +36,14 @@ def load_config(path):
         raise ValueError("board_center_m must contain three finite numbers")
 
     positive_settings = (
-        "board_cell_size_m", "size_m", "lift_m", "pen_length_m",
+        "board_cell_size_m", "size_m", "lift_m",
         "speed_m_s", "sample_spacing_m",
     )
     for name in positive_settings:
         if not math.isfinite(config[name]) or config[name] <= 0:
             raise ValueError(f"{name} must be finite and positive")
+    if not math.isfinite(config["pen_length_m"]) or config["pen_length_m"] < 0:
+        raise ValueError("pen_length_m must be finite and nonnegative")
     if config["sample_spacing_m"] > 0.002:
         raise ValueError("sample_spacing_m must be <= 0.002")
     if config["size_m"] >= config["board_cell_size_m"]:
@@ -416,15 +418,20 @@ class ArmModel:
         if set(self.limits) != set(self.names):
             raise ValueError("Pen chain must contain the five arm joints")
 
-    def fk(self, q):
-        """Joint angles in radians -> pen-tip pose in base_link."""
+    def link_poses(self, q):
+        """Yield each chain link pose in base_link, from shoulder to tool."""
         result = identity()
         values = dict(zip(self.names, q))
         for name, origin, axis in self.chain:
             result = matmul(result, origin)
             if name in values:
                 result = matmul(result, rotation(axis, values[name]))
-        return matmul(result, transform((0, 0, self.pen_length)))
+            yield result
+
+    def fk(self, q):
+        """Joint angles in radians -> pen-tip pose in base_link."""
+        *_, tool = self.link_poses(q)
+        return matmul(tool, transform((0, 0, self.pen_length)))
 
     def feature(self, q):
         t = self.fk(q)

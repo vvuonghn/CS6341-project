@@ -37,13 +37,17 @@ class PreviewRobot:
         self.state = dict.fromkeys(self._joints, 0.0)
         self.on_publish = None
 
+    def joint_positions(self):
+        """Current positions in URDF joint order and radians."""
+        lower, upper = self._limits["gripper"]
+        gripper = lower + self.state["gripper.pos"] / 100 * (upper - lower)
+        return [math.radians(self.state[name]) for name in self._joints[:-1]] + [gripper]
+
     def publish(self):
         msg = self._message_type()
         msg.header.stamp = self.node.get_clock().now().to_msg()
         msg.name = [name.removesuffix(".pos") for name in self._joints]
-        msg.position = [math.radians(self.state[name]) for name in self._joints[:-1]]
-        lower, upper = self._limits["gripper"]
-        msg.position.append(lower + self.state["gripper.pos"] / 100 * (upper - lower))
+        msg.position = self.joint_positions()
         self._publisher.publish(msg)
         if self.on_publish is not None:
             self.on_publish()

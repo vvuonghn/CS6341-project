@@ -1,10 +1,57 @@
 # SO-101 Board Motion and Drawing
 
-Move a physical SO-101 robot to cells on a 3 x 3 board, draw an X, and display
-measured joint feedback in RViz. The Mac owns the USB connection; the ROS 2
-Docker container reads feedback from the Mac over HTTP.
+Preview the SO-101 drawing a tic-tac-toe X, or run the controller on a calibrated arm.
 
-## Requirements
+For USB hookup, follower calibration, the measured-start check, and the nine-cell physical air trace, see the [SO-101 hardware guide](README-hardware.md).
+
+## Draw an X without hardware
+
+Run the preview below, then open the generated `draw_x.gif`. The left panel shows the board
+from above. The right panel shows the arm joints from the side so you can see
+the tip lower, draw, lift, and cross to the second stroke.
+
+From this directory, run the preview with Python 3.9+ and Pillow 9.1+:
+
+```bash
+python3 preview_x.py
+python3 preview_x.py --cell 0 2 --output top-right.gif
+```
+
+The preview reads the bundled SO-101 URDF and uses the controller's inverse
+kinematics planner. It treats the origin of `gripper_frame_link` as the point
+that touches the board (zero pen extension). The physical controller and RViz
+use the configured pen extension. All preview coordinates are relative to the
+arm base. The animation starts above the first stroke and ends after the last
+lift. It shows ideal joint motion and omits contact forces.
+
+The default draws a 30 mm X in the center cell with 15 mm clearance between
+strokes. Edit `draw_x_config.json` to change the board location, X size or
+lift height. Cell indices are zero-based, with row 0 at the top and column 0
+on the left in the overhead view.
+
+### Draw all nine cells in RViz
+
+In a ROS 2 Jazzy terminal with the SO-101 mesh package available, run:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source /path/to/your/ros2_ws/install/setup.bash
+python3 draw_all_cells.py
+```
+
+Replace the example workspace path with the one containing your built `so101_description` package. The script opens RViz,
+draws two strokes in each cell in row-major order, and returns the arm to the side
+after each X. The final board stays visible until Ctrl+C. Run
+`python3 draw_all_cells.py --check` to verify reachability and sampled tip clearance
+without starting ROS.
+
+For an already running tip-at-gripper RViz scene, use `--existing-viewers`.
+Add `--gazebo` when the Gazebo world named `drawing` and its six ROS-to-Gazebo
+`/drawing/<joint>` position bridges are running. Use the viewers' ROS domain and
+Gazebo partition, and stop the previous drawing publisher before replaying.
+Gazebo displays each completed stroke as a mark on the board.
+
+## Physical robot and RViz requirements
 
 - Mac: the existing `lerobot` Conda environment, calibrated SO-101, and USB access.
 - Docker: ROS 2 Jazzy, RViz, `robot_state_publisher`, and the built
