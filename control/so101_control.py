@@ -243,6 +243,22 @@ def draw_board(robot, jobs, on_cell=None, on_sample=None, duration=MOTION_DURATI
     print("All nine cells complete. Robot is back at its initial pose.", flush=True)
 
 
+def play_game(robot, model, config, jobs, start, observer, duration):
+    from tictactoe import play
+
+    by_cell = {tuple(job["cell"]): job for job in jobs}
+
+    def draw_cell(row, column):
+        job = by_cell[row, column]
+        measured = read_joints(robot)
+        validate_board_transfers(model, config, [job], measured)
+        observer.begin_cell(job["cell"])
+        draw_x(robot, job["plan"], on_sample=observer.record_sample, duration=duration)
+        move_to_start(robot, start, duration=duration)
+
+    play(draw_cell)
+
+
 # Cartesian path planning and validation
 
 
@@ -500,7 +516,7 @@ def parse_args(argv=None):
     parser.add_argument("--port", help="Physical robot USB serial port")
     parser.add_argument("--id", help="Physical robot calibration ID")
     parser.add_argument("--sim", action="store_true", help="Use the ROS simulation adapter")
-    parser.add_argument("--task", choices=("read", "live", "jog", "move", "move-board", "draw-x", "draw-board"), default="move")
+    parser.add_argument("--task", choices=("read", "live", "jog", "move", "move-board", "draw-x", "draw-board", "play"), default="move")
     parser.add_argument("--jog-deg", type=float, default=2.0, help="Physical shoulder-pan test offset; maximum 5 deg")
     parser.add_argument("--live-port", type=int, default=5002, help="Read-only physical feedback server port")
     parser.add_argument("--joint-map", type=Path, help="Measured URDF signs/offsets JSON for commands and feedback")
@@ -571,7 +587,7 @@ def run_physical_drawing(args, config, model, jobs):
         robot.endpoint_timeout_s = args.timeout
         with FeedbackServer(raw_robot, JOINTS, port=args.live_port, joint_map=mapping) as bridge:
             start = read_joints(robot)
-            drawing = args.task in ("draw-x", "draw-board")
+            drawing = args.task in ("draw-x", "draw-board", "play")
             if drawing:
                 roll = start["wrist_roll.pos"]
                 for job in jobs:
@@ -595,6 +611,8 @@ def run_physical_drawing(args, config, model, jobs):
                 for job in jobs:
                     print(f"Visit cell {job['cell']} (pen up).", flush=True)
                     move_to_cell_and_return(robot, job["plan"], duration=args.duration)
+            elif args.task == "play":
+                play_game(robot, model, config, jobs, start, bridge, args.duration)
             elif args.task == "draw-board":
                 draw_board(robot, jobs, on_cell=bridge.begin_cell,
                            on_sample=bridge.record_sample, duration=args.duration)
@@ -629,20 +647,21 @@ def main(argv=None):
             robot.disconnect()
         return
 
+    bundled_urdf = Path(__file__).resolve().with_name("so101_new_calib.urdf")
+    if args.urdf == Path(bundled_urdf.name) and not args.urdf.exists():
+        args.urdf = bundled_urdf
     if args.urdf is None:
         try:
             from ament_index_python.packages import get_package_share_directory
             args.urdf = Path(get_package_share_directory("so101_description")) / "urdf/so101_new_calib.urdf"
         except ImportError:
-            args.urdf = Path(__file__).resolve().parent.parent / "cs6341-project/src/so101_description/urdf/so101_new_calib.urdf"
-            if not args.urdf.is_file():
-                raise FileNotFoundError("Robot URDF not found; pass --urdf PATH")
+            args.urdf = bundled_urdf
 
     config = load_config(args.draw_config)
     model = ArmModel(args.urdf, JOINTS, config["tool_link"], config["pen_length_m"])
 
     # Plan every point before connecting to the simulation.
-    if args.task == "draw-board":
+    if args.task in ("draw-board", "play"):
         jobs = plan_board(model, config)
     elif args.task == "move-board":
         jobs = plan_board(model, config, planner=plan_move)
@@ -681,6 +700,8 @@ def main(argv=None):
             for job in jobs:
                 print(f"Visit cell {job['cell']} (pen up).", flush=True)
                 move_to_cell_and_return(robot, job["plan"], duration=args.duration)
+        elif args.task == "play":
+            play_game(robot, model, config, jobs, read_joints(robot), scene, args.duration)
         elif args.task == "draw-board":
             draw_board(
                 robot, jobs, on_cell=scene.begin_cell,

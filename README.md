@@ -1,34 +1,20 @@
 # CS6341 Project: Autonomous Robotic Tic-Tac-Toe
 
-This repository contains the complete robotics system for autonomous Tic-Tac-Toe gameplay, integrating real-time computer vision perception with robotic arm trajectory planning and physical execution.
+This project detects a physical Tic-Tac-Toe board and plans X strokes for an SO-101 robot arm. The detector reports nine cells in row-major order. In console gameplay, the human enters O moves and the robot uses minimax to select and physically draw each X. Camera-based move input is a separate integration step.
 
----
+## Project index
 
-## Repository Structure
-
-```
-.
-├── control/       # Robot arm control, trajectory generation, URDF, and RViz simulation
-│   ├── README.md               # Arm kinematics, control options, and simulation guide
-│   ├── README-hardware.md      # Physical SO-101 arm setup and calibration notes
-│   ├── so101_control.py        # Core arm joint trajectory controller
-│   ├── so101_real_robot.py     # Hardware interface for physical robot execution
-│   ├── so101_sim_control.py    # Simulated arm controller
-│   ├── simulation.launch.py    # ROS 2 launch file for RViz simulation
-│   ├── simulation.rviz         # RViz visualization configuration
-│   ├── so101_new_calib.urdf    # Robot URDF kinematics model
-│   └── draw_*.py, preview_x.py # Motion primitives for drawing 'X' and 'O' on grid cells
-│
-└── cv/            # Computer vision perception pipeline and board state estimation
-    ├── README.md               # CV pipeline details, WSL camera forwarding, and CLI flags
-    ├── requirements.txt        # CV dependencies (opencv-python, numpy, pytest)
-    ├── board_state_extractor.py # Perspective warp, 7-kernel template bank, BoardStateFilter
-    ├── simple_board_detector.py # Board localization, orientation alignment, CLI runner
-    ├── web_board_detector.py   # Browser MJPEG streaming dashboard (http://localhost:8080)
-    └── test_board_state_extractor.py # Automated test suite (35 unit tests)
-```
-
----
+| Task | Where to start |
+| --- | --- |
+| Play against the physical arm | [Console gameplay and minimax](control/tictactoe.py) · [Run a physical game](control/README-hardware.md#5-play-a-console-game) |
+| Detect the board in a camera or video feed | [Standalone detector and CLI](cv/simple_board_detector.py) · [Camera setup](cv/README.md) |
+| Understand how a frame becomes a game state | [BoardStateExtractor and BoardStateFilter](cv/board_state_extractor.py) handle perspective correction, X/O classification, and temporal filtering. |
+| Inspect the vision pipeline | [Browser dashboard](cv/web_board_detector.py) · [Perception tests](cv/test_board_state_extractor.py) · [Python dependencies](cv/requirements.txt) |
+| Inspect the ROS 2 board-state interface | [BoardState.msg](tictactoe_msgs/msg/BoardState.msg) defines observed and stabilized states plus detection and search flags. [CMakeLists.txt](tictactoe_msgs/CMakeLists.txt) generates the interface. |
+| Trace a cell selection through arm motion | [Arm controller](control/so101_control.py) maps a cell to a pen target, solves inverse kinematics, and plans and executes strokes. [Drawing configuration](control/draw_x_config.json) and [arm model](control/so101_new_calib.urdf) supply the geometry. |
+| Preview a stroke or simulate the board | [Single-cell preview](control/preview_x.py) · [All-cell drawing](control/draw_all_cells.py) · [Simulated arm](control/so101_sim_control.py) · [RViz scene markers](control/draw_scene.py) |
+| Launch RViz | [Launcher script](control/run_simulation.sh) · [ROS launch description](control/simulation.launch.py) · [RViz configuration](control/simulation.rviz) · [Control guide](control/README.md) |
+| Calibrate and check the physical arm | [Hardware guide](control/README-hardware.md) · [Path checks](control/check_real_paths.py) · [Hardware interface](control/so101_real_robot.py) |
 
 ## Quickstart
 

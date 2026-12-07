@@ -87,3 +87,22 @@ python3 so101_control.py --task draw-board --port "$ARM_PORT" --id "$ARM_ID" \
 ```
 
 The surface-drawing controller can also stream encoders to Docker RViz. Use the same hardware config in Docker and launch `bash run_simulation.sh source:=real draw_config:=/path/to/board-physical.json` with `SO101_WS` pointing to the workspace containing the installed SO-101 description. The stand-alone path checker prints its measurements locally.
+
+## 5. Play a console game
+
+Start with an empty 3×3 board and the measured setup used for the single-X test. From the control directory, run:
+
+```bash
+python3 so101_control.py --task play --port "$ARM_PORT" --id "$ARM_ID" \
+  --draw-config "$BOARD_CONFIG" --urdf so101_new_calib.urdf --speed 5
+```
+
+Type `MOVE` when clear of the arm. The robot plays X first, opens in the center, and returns to its starting pose after each X. At the O prompt, enter a square from the layout below. You can also mark the O by hand during that prompt. Submitting a valid square starts the robot's reply, so clear the board area before pressing Enter.
+
+```text
+1 | 2 | 3
+4 | 5 | 6
+7 | 8 | 9
+```
+
+Square 1 is controller cell [0, 0]. Columns increase toward +X and rows toward −Y in the arm's base frame. The console shows both players' moves and announces the result. Enter `q` at the O prompt to end early. As with the other drawing tasks, feedback stays active after play ends. Press Ctrl+C to disconnect.
