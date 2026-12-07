@@ -1,144 +1,246 @@
-# Tic-Tac-Toe Computer Vision (`cv/`)
+# Real-Time Tic-Tac-Toe Board Detector & Temporal State Estimator
 
-Detects and rectifies a 3x3 Tic-Tac-Toe board from a camera, video file, MJPEG stream, or ROS 2 `Image` topic using OpenCV and NumPy.
+A computer vision and robotics perception pipeline that detects, rectifies, and extracts the 3x3 game state of a Tic-Tac-Toe board in real-time from a camera feed, video file, or synthetic stream.
 
-## How State Output Works
+Built with **pure OpenCV and NumPy** (zero heavy ML/deep-learning dependencies) with temporal state estimation to guard robot decision planners against sensor flickers and transient occlusions.
 
-- **Observed state:** Raw single-frame 9-character board string (e.g. `X...O...X`), or `Searching...` if no board is found.
-- **Current state:** Temporally stabilized 9-character state using a 30-frame sliding window filter to ignore brief flickers and short hand occlusions.
-- **Cell mapping (row-major):** indices `0..8` from top-left to bottom-right using `X`, `O`, and `.` (empty).
+---
 
-## Setup (Standalone Linux / WSL / Windows)
+## Architecture Overview
 
-Requires Python 3.10+:
-
-```bash
-python3 -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r cv/requirements.txt
+```
+                      ┌────────────────────────────────────────┐
+                      │          Input Camera / Video          │
+                      └──────────────────┬─────────────────────┘
+                                         ▼
+                      ┌────────────────────────────────────────┐
+                      │         SimpleBoardDetector            │
+                      │  • Canny Edges + Adaptive Threshold    │
+                      │  • Minimum Area & Aspect Ratio Filter  │
+                      │  • Hough Lines Orientation Alignment   │
+                      └──────────────────┬─────────────────────┘
+                                         ▼
+                      ┌────────────────────────────────────────┐
+                      │         BoardStateExtractor            │
+                      │  • 4-Point Perspective Rectification   │
+                      │  • 15% Cell Inset Margin Guard         │
+                      │  • 7-Kernel Template Bank Matching     │
+                      │  • Euler Topological Hole Detection    │
+                      └──────────────────┬─────────────────────┘
+                                         │ Raw frame reading
+                                         ▼
+                           Observed State: e.g. "X...O...X"
+                                         │
+                                         ▼
+                      ┌────────────────────────────────────────┐
+                      │          BoardStateFilter              │
+                      │  • 30-Frame Sliding Window FIFO        │
+                      │  • Per-Cell Majority Voting            │
+                      │  • Hysteresis Latching (Debounce)      │
+                      │  • Occlusion Grace Period              │
+                      └──────────────────┬─────────────────────┘
+                                         │ Stabilized belief
+                                         ▼
+                            Current State: e.g. "X...O...X"
 ```
 
-## Streaming a Camera to Docker (Windows + WSL2)
+### Observed State vs. Current State
+- **Observed State ($z_t$)**: The instantaneous raw state string detected in frame $t$. Subject to single-frame sensor noise, lighting flickers, or motion blur (e.g. an `O` might briefly drop to `.` for 1 frame).
+- **Current State ($\hat{x}_t$)**: The temporally stabilized state computed via per-cell majority voting across a 30-frame sliding window (~1–2 seconds). Designed for robotics: transient dropped marks or temporary hand occlusions (up to 30 frames) do not confuse downstream planners.
 
-Use this workflow to send a Windows USB webcam through WSL2 into an already-running ROS 2 Docker container without recreating the container:
+---
 
-1. **Windows PowerShell (Administrator)** — attach the USB webcam to WSL2:
+## Prerequisites & Requirements
+
+- **Python**: `3.10` or higher (uses `dataclasses(slots=True)` and PEP 604 type unions `A | B`).
+- **Operating System**: Linux (native or WSL2), macOS, or Windows.
+- **Dependencies**:
+  - `opencv-python>=4.8.0` (or `opencv-python-headless>=4.8.0` for headless/server containers)
+  - `numpy>=1.22.0`
+  - `pytest>=7.0.0` (for running automated tests)
+
+---
+
+## Quickstart & Environment Setup
+
+### 1. Clone the Repository
+```bash
+git clone <repo-url>
+cd CV
+```
+
+### 2. Create a Virtual Environment
+```bash
+# Linux / macOS / WSL
+python3 -m venv venv
+
+# Windows
+python -m venv venv
+```
+
+### 3. Activate the Virtual Environment
+```bash
+# Linux / macOS / WSL
+source venv/bin/activate
+
+# Windows (Command Prompt)
+venv\Scripts\activate.bat
+
+# Windows (PowerShell)
+venv\Scripts\Activate.ps1
+```
+
+### 4. Install Dependencies
+```bash
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+---
+
+## Camera Setup & Hardware Passthrough
+
+### Native Linux / macOS / Windows
+Plug in any USB webcam. The program automatically connects to camera index `0`. If index `0` is unavailable (e.g., on laptops where `0` is an IR sensor or integrated webcam), the built-in prober automatically checks indices `1` and `2`.
+
+### WSL2 (Windows Subsystem for Linux) Camera Setup
+
+To forward a physical USB webcam from Windows into your WSL2 environment:
+
+1. In **Windows PowerShell (Run as Administrator)**:
    ```powershell
+   # 1. List connected USB devices to find your camera's BUSID (e.g. 2-4)
    usbipd list
-   usbipd bind --busid <busid>          # one-time per USB port
-   usbipd attach --wsl --busid <busid>  # re-run after WSL restarts or replug
+
+   # 2. Bind the device (one-time configuration per USB port)
+   usbipd bind --busid <busid>
+
+   # 3. Attach the device to your active WSL instance
+   usbipd attach --wsl --busid <busid>
    ```
 
-2. **WSL2 terminal** — verify `/dev/video*`, check your WSL IP, and start the MJPEG stream:
+2. Inside your **WSL terminal**, verify that the video device node exists:
    ```bash
    ls -la /dev/video*
-   hostname -I   # use the first IP (e.g. 172.x.x.x)
-   python3 cv/host_camera_stream.py --camera 0 --port 8081
    ```
-   (You can preview the feed in a browser at `http://localhost:8081`. Pass `--camera /dev/video1` if your camera isn't on index `0`.)
+   You should see `/dev/video0` (and optionally `/dev/video1`).
 
-3. **Docker container (Terminal 1)** — start the ROS 2 board state publisher:
-   ```bash
-   source /home/ubuntu/data/ros2_ws/install/setup.bash
-   # export ROS_DOMAIN_ID=71   # if running alongside control/run_simulation.sh
-   cd /home/ubuntu/data/project
-   python3 cv/board_state_publisher.py --camera http://<WSL_IP>:8081/stream.mjpg
-   ```
-   (Use `http://localhost:8081/stream.mjpg` if the container runs with `--network=host`.)
-
-4. **Docker container (Terminal 2)** — verify messages on `/tictactoe/board_state`:
-   ```bash
-   source /home/ubuntu/data/ros2_ws/install/setup.bash
-   ros2 topic echo /tictactoe/board_state
-   ros2 topic hz /tictactoe/board_state
-   ```
-   Note: `board_state_publisher.py` publishes on every processed frame (~10-15 Hz), while Terminal 1 `[INFO]` logs only print when the state changes.
-
-5. **Cleanup** — return the webcam to Windows when done:
+3. When you are done or want to release the camera back to Windows:
    ```powershell
    usbipd detach --busid <busid>
    ```
 
-### Alternative Camera Setups
+### Synthetic Video Fallback (Zero-Hardware Mode)
+If no physical camera is detected, the program automatically switches to an animated synthetic tilted board with simulated 1-frame transient flickers so you can immediately test the pipeline without plugging in any hardware.
 
-- **Direct from Windows (no `usbipd`):** Detach from WSL2 (`usbipd detach --busid <busid>`), run `py cv\host_camera_stream.py --camera 0 --port 8081` in Windows PowerShell (`pip install opencv-python`), and pass `--camera http://host.docker.internal:8081/stream.mjpg` inside Docker.
-- **Direct Docker `--device` passthrough:** Attach via `usbipd` to WSL2, then start/recreate the container with `--device=/dev/video0:/dev/video0 --group-add video` and run `python3 cv/board_state_publisher.py --camera 0`.
-- **Synthetic test mode:** `web_board_detector.py` and `simple_board_detector.py` fall back to a synthetic board if no camera opens. `board_state_publisher.py` publishes `is_searching: true` (`Searching...`) when no camera is available unless `--synthetic` is passed.
+---
 
-## Running the Scripts
+## Running the Applications
 
-### ROS 2 Board State Publisher (`board_state_publisher.py`)
-
-Build `tictactoe_msgs` once inside the ROS 2 Jazzy container:
+### Option A: Web Streaming Dashboard (`web_board_detector.py`)
+Streams an interactive 6-stage computer vision dashboard (Raw, Gaussian Blur, Canny Edges, Adaptive Threshold, Rectified 3x3 Grid, Final State) via an MJPEG HTTP server to your web browser, while printing real-time state telemetry to the terminal.
 
 ```bash
-cd /home/ubuntu/data/ros2_ws
-colcon build \
-  --base-paths /home/ubuntu/data/project/tictactoe_msgs \
-  --packages-select tictactoe_msgs \
-  --build-base /tmp/tictactoe_build \
-  --install-base /home/ubuntu/data/ros2_ws/install
-source /home/ubuntu/data/ros2_ws/install/setup.bash
+# 1. Default (connects to camera 0 / auto-probe, streams on http://localhost:8080)
+python3 web_board_detector.py
+
+# 2. Specify an external USB webcam index (e.g. index 1)
+python3 web_board_detector.py --camera 1
+
+# 3. Specify a Linux device node
+python3 web_board_detector.py --camera /dev/video2
+
+# 4. Replay a recorded video file offline
+python3 web_board_detector.py --camera path/to/gameplay.mp4
+
+# 5. Custom web port
+python3 web_board_detector.py --port 8085
+
+# 6. Combined short-form flags
+python3 web_board_detector.py -c 1 -p 8085
 ```
+Open **`http://localhost:8080`** (or your custom port) in any web browser.
+
+#### CLI Options for `web_board_detector.py`:
+| Option | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--camera` | `-c` | `0` | Camera device index (`0`, `1`, `2`), device node (`/dev/video0`), or video file path. |
+| `--port` | `-p` | `8080` | HTTP streaming port. Automatically falls back to next free port if occupied. |
+| `legacy_port` | | `None` | Optional positional port argument for backwards compatibility (e.g. `python3 web_board_detector.py 8085`). |
+| `--help` | `-h` | | Show argument usage help. |
+
+---
+
+### Option B: Standalone Terminal Detector (`simple_board_detector.py`)
+Runs the CV detector and streams state updates directly to the console without launching a web server.
 
 ```bash
-python3 cv/board_state_publisher.py --camera 0
-python3 cv/board_state_publisher.py --camera http://<WSL_IP>:8081/stream.mjpg
-python3 cv/board_state_publisher.py --image-topic /camera/image_raw
-python3 cv/board_state_publisher.py --synthetic
+# 1. Default camera
+python3 simple_board_detector.py
+
+# 2. External USB camera on index 1
+python3 simple_board_detector.py --camera 1
+
+# 3. Replay from a recorded video file
+python3 simple_board_detector.py -c path/to/gameplay.mp4
 ```
 
-Flags:
-- `--camera`, `-c` (default `0`): camera index, `/dev/video*` path, video file, or stream URL
-- `--image-topic` (default `None`): ROS 2 `sensor_msgs/Image` topic to subscribe to instead of OpenCV capture
-- `--topic` (default `/tictactoe/board_state`): output topic name
-- `--rate` (default `15.0`): polling/publishing frequency in Hz
-- `--node-name` (default `board_state_publisher`): ROS 2 node name
-- `--frame-id` (default `camera_frame`): header `frame_id` for OpenCV capture
-- `--synthetic`: generate synthetic test frames instead of opening a camera
+#### CLI Options for `simple_board_detector.py`:
+| Option | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--camera` | `-c` | `0` | Camera device index (`0`, `1`), device node, or video file path. |
+| `--help` | `-h` | | Show argument usage help. |
 
-### Web Dashboard (`web_board_detector.py`)
+---
 
-Streams a 6-stage CV view to `http://localhost:8080`:
+## Terminal Output Interpretation
+
+When running either application, the terminal streams real-time telemetry:
+
+```text
+Observed: X...O...X | Current: X...O...X
+Observed: X...O...X | Current: X...O...X
+Observed: X.......X | Current: X...O...X   <-- 1-frame flicker filtered out by temporal filter!
+Observed: X...O...X | Current: X...O...X
+Observed: Searching... | Current: X...O...X <-- Brief camera occlusion (hand/gripper) retained!
+Observed: X...O...X | Current: X...O...X
+```
+
+- Each 9-character string maps to the 3x3 board in row-major order:
+  ```
+  Indices:         Sample State "X...O...X":
+  0 | 1 | 2        X | . | .
+  ---------        ---------
+  3 | 4 | 5   =>   . | O | .
+  ---------        ---------
+  6 | 7 | 8        . | . | X
+  ```
+- `.` = Empty cell
+- `X` = 'X' mark
+- `O` = 'O' mark
+
+---
+
+## Running Automated Tests
+
+The test suite validates corner ordering, rotation invariance (0–90°), hashtag grids, perspective distortions, hand-drawn mark variants, and temporal filtering:
 
 ```bash
-python3 cv/web_board_detector.py
-python3 cv/web_board_detector.py --camera 1 --port 8085
+pytest -v
 ```
 
-Flags: `--camera`/`-c` (default `0`), `--port`/`-p` (default `8080`), optional positional `port`.
+All 35 tests run in ~2 seconds without requiring physical hardware or a webcam.
 
-### Standalone Console Detector (`simple_board_detector.py`)
+---
 
-```bash
-python3 cv/simple_board_detector.py
-python3 cv/simple_board_detector.py --camera 1
+## File Structure
+
 ```
-
-Flags: `--camera`/`-c` (default `0`).
-
-### Host MJPEG Camera Stream (`host_camera_stream.py`)
-
-```bash
-python3 cv/host_camera_stream.py --camera 0 --port 8081
+CV/
+├── board_state_extractor.py       # Rectification, template bank, connected components, BoardStateFilter
+├── simple_board_detector.py       # Board contour detection, orientation alignment, CLI entrypoint
+├── web_board_detector.py          # Browser MJPEG streaming server with CLI camera/port flags
+├── test_board_state_extractor.py  # 35 comprehensive automated unit tests
+├── requirements.txt               # Package dependencies (opencv-python, numpy, pytest)
+└── README.md                      # Documentation & setup guide
 ```
-
-Flags: `--camera`/`-c` (default `0`), `--host` (default `0.0.0.0`), `--port`/`-p` (default `8081`), `--fps` (default `15.0`), `--quality` (default `85`).
-
-## Tests
-
-```bash
-python3 -m pytest cv/ -v
-```
-
-Runs 41 unit tests without requiring a camera or ROS 2 runtime.
-
-## Files
-
-- `board_state_extractor.py` — perspective warp, template matching, and `BoardStateFilter`
-- `simple_board_detector.py` — board contour detection, orientation alignment, and console runner
-- `board_state_publisher.py` — ROS 2 node publishing `tictactoe_msgs/msg/BoardState` to `/tictactoe/board_state`
-- `host_camera_stream.py` — lightweight MJPEG server for forwarding a host/WSL webcam to Docker
-- `web_board_detector.py` — browser MJPEG dashboard
-- `test_board_state_extractor.py`, `test_board_state_publisher.py` — unit tests
-- `requirements.txt` — Python dependencies

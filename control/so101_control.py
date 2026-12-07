@@ -254,18 +254,26 @@ def plan_move(model, config):
     return [{"xyz": target, "q": q, "stroke": None, "dt": 0.0, "phase": "approach"}]
 
 
-def plan_x(model, config):
+def plan_x(model, config, *, wrist_roll=None):
     """Sample two Cartesian diagonals, with a pen-up transfer between them."""
     x, y, z = config["center_m"]
     half, lift = config["size_m"] / 2, config["lift_m"]
-    a, b = (x-half, y-half, z), (x+half, y+half, z)
-    c, d = (x-half, y+half, z), (x+half, y-half, z)
+    fraction = config.get("crossing_fraction_from_bottom", 0.5)
+    if not 0 < fraction < 1:
+        raise ValueError("crossing_fraction_from_bottom must be between 0 and 1 (exclusive)")
+    # Both strokes start at the near (-X) edge. Their lateral spans set
+    # how far along +X they cross while keeping both touchdowns at equal reach.
+    scale = half / max(fraction, 1 - fraction)
+    near_half = scale * fraction
+    far_half = scale * (1 - fraction)
+    a, b = (x-half, y-near_half, z), (x+half, y+far_half, z)
+    c, d = (x-half, y+near_half, z), (x+half, y-far_half, z)
 
     def above(point):
         return point[0], point[1], point[2] + lift
 
     seed = [0, 0, -1.4, 0, 0]
-    q = model.ik(above(a), seed, restarts=32)
+    q = model.ik(above(a), seed, restarts=32, wrist_roll=wrist_roll)
     plan = [{"xyz": above(a), "q": q, "stroke": None, "dt": 0.0, "phase": "approach"}]
     segments = [
         (a, None, "lower"),
@@ -281,8 +289,8 @@ def plan_x(model, config):
         distance = math.dist(start, target)
         count = max(1, math.ceil(distance / config["sample_spacing_m"]))
         for i in range(1, count+1):
-            point = tuple(v + (w-v)*i/count for v, w in zip(start, target))
-            next_q = model.ik(point, q)
+            point = target if i == count else tuple(v + (w-v)*i/count for v, w in zip(start, target))
+            next_q = model.ik(point, q, wrist_roll=wrist_roll)
             delta = max(abs(v-w) for v, w in zip(next_q, q))
             if delta > math.radians(5):
                 raise ValueError(f"Discontinuous IK at {point}")
@@ -437,12 +445,22 @@ class ArmModel:
         t = self.fk(q)
         return [t[i][3] for i in range(3)] + [0.08*t[i][2] for i in range(3)]
 
-    def ik(self, target, seed, restarts=0):
+    def ik(self, target, seed, restarts=0, *, wrist_roll=None):
         """XYZ -> joint angles, holding the pen axis downward and yaw free."""
         desired = list(target) + [0, 0, -0.08]
+        active = list(range(len(self.names)))
+        if wrist_roll is not None:
+            roll_index = self.names.index("wrist_roll")
+            lower, upper = self.limits["wrist_roll"]
+            if not lower <= wrist_roll <= upper:
+                raise ValueError(f"Measured wrist roll {math.degrees(wrist_roll):.1f} deg is outside "
+                                 f"the modeled range [{math.degrees(lower):.1f}, {math.degrees(upper):.1f}] deg.")
+            active.remove(roll_index)
         rng = random.Random(12)
         for attempt in range(restarts + 1):
             q = list(seed) if attempt == 0 else [rng.uniform(*self.limits[n]) for n in self.names]
+            if wrist_roll is not None:
+                q[roll_index] = wrist_roll
             for _ in range(180):
                 current = self.feature(q)
                 error = [a-b for a, b in zip(desired, current)]
@@ -450,19 +468,21 @@ class ArmModel:
                     return q
                 h = 1e-5
                 columns = []
-                for j in range(5):
+                for j in active:
                     shifted = q.copy()
                     shifted[j] += h
                     columns.append([(v-w)/h for v, w in zip(self.feature(shifted), current)])
                 jac = list(zip(*columns))
-                a = [[sum(row[i]*row[j] for row in jac) + (1e-5 if i == j else 0) for j in range(5)] for i in range(5)]
-                b = [sum(row[i]*e for row, e in zip(jac, error)) for i in range(5)]
+                a = [[sum(row[i]*row[j] for row in jac) + (1e-5 if i == j else 0) for j in range(len(active))] for i in range(len(active))]
+                b = [sum(row[i]*e for row, e in zip(jac, error)) for i in range(len(active))]
                 step = solve_linear(a, b)
                 scale = min(1.0, 0.15 / max(max(abs(v) for v in step), 1e-12))
                 previous = sum(v*v for v in error)
                 for _ in range(8):
-                    candidate = [max(self.limits[n][0], min(self.limits[n][1], v + scale*d))
-                                 for n, v, d in zip(self.names, q, step)]
+                    candidate = q.copy()
+                    for j, delta in zip(active, step):
+                        lower, upper = self.limits[self.names[j]]
+                        candidate[j] = max(lower, min(upper, q[j] + scale*delta))
                     if sum((a-b)**2 for a, b in zip(desired, self.feature(candidate))) < previous:
                         q = candidate
                         break
@@ -551,6 +571,14 @@ def run_physical_drawing(args, config, model, jobs):
         robot.endpoint_timeout_s = args.timeout
         with FeedbackServer(raw_robot, JOINTS, port=args.live_port, joint_map=mapping) as bridge:
             start = read_joints(robot)
+            drawing = args.task in ("draw-x", "draw-board")
+            if drawing:
+                roll = start["wrist_roll.pos"]
+                for job in jobs:
+                    cell_config = dict(config, center_m=cell_center(config, job["cell"]))
+                    job["plan"] = plan_x(model, cell_config, wrist_roll=math.radians(roll))
+                    limit_plan_speed(job["plan"], args.speed)
+                print(f"Drawing wrist roll held at {roll:.1f} deg.", flush=True)
             validate_board_transfers(model, config, jobs, start)
             print(f"REAL ROBOT: {args.task}, {len(jobs)} cell(s).", flush=True)
             print(f"Direct waypoint streaming: {args.speed:g} deg/s, endpoint tolerance 5 deg.", flush=True)
@@ -560,6 +588,8 @@ def run_physical_drawing(args, config, model, jobs):
                 return
             # Recheck the measured start if the arm was moved while waiting.
             start = read_joints(robot)
+            if drawing and abs(start["wrist_roll.pos"] - roll) > ARM_TOLERANCE:
+                raise ValueError("Wrist moved after planning. Restart from the desired wrist position.")
             validate_board_transfers(model, config, jobs, start)
             if args.task in ("move", "move-board"):
                 for job in jobs:

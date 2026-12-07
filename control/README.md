@@ -130,6 +130,7 @@ Edit `draw_x_config.json`. Coordinates and distances are in metres.
 | `board_center_m` | `[0.20, 0.0, -0.03]` | Board centre in the robot model frame |
 | `board_cell_size_m` | `0.065` | Each cell is 65 x 65 mm |
 | `size_m` | `0.03` | X width and height: 30 mm |
+| `crossing_fraction_from_bottom` | `0.40` | Fraction of the distance from the two touchdown points on the near edge (smaller robot X) toward the far edge. Use 0.50 for a centered crossing. |
 | `lift_m` | `0.015` | Pen-up clearance: 15 mm above the board |
 | `tool_link` | `gripper_frame_link` | Link used to attach the pen |
 | `pen_length_m` | `0.04` | Pen length: 40 mm |
