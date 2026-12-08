@@ -648,7 +648,7 @@ class SimpleBoardDetector:
                 cv2.rectangle(panel, (12, by + 90), (20, by + 98), (0, 255, 255), 1)
                 cv2.putText(
                     panel,
-                    "15% Box",
+                    "Cell ROI",
                     (26, by + 97),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.31,

@@ -24,9 +24,9 @@ class BoardStateExtractor:
         self,
         board_size_px: int = 300,
         template_size: int = 48,
-        min_correlation_threshold: float = 0.25,
+        min_correlation_threshold: float = 0.12,
         min_o_threshold: float = 0.22,
-        cell_margin_ratio: float = 0.15,
+        cell_margin_ratio: float = 0.08,
         min_stroke_pixels: int = 20,
     ) -> None:
         """Initializes board state extractor parameters and standardizes classification kernels.
@@ -34,7 +34,7 @@ class BoardStateExtractor:
         Args:
             board_size_px: Dimension (width and height) for warped board image.
             template_size: Normalized dimension for symbol correlation kernels.
-            min_correlation_threshold: Correlation score threshold below which a cell is empty ('.').
+            min_correlation_threshold: Minimum correlation for accepting an X mark.
             min_o_threshold: Specific correlation threshold for accepting 'O' marks.
             cell_margin_ratio: Inset margin fraction to guard cell interiors against grid boundaries.
             min_stroke_pixels: Minimum stroke pixel count to distinguish mark components from sensor noise.
@@ -306,7 +306,7 @@ class BoardStateExtractor:
                 full_y1, full_y2 = r * cell_dim, (r + 1) * cell_dim
                 full_x1, full_x2 = c * cell_dim, (c + 1) * cell_dim
 
-                # Inset region with increased margins
+                # Inset the inspection region to exclude grid boundaries.
                 inner_y1 = full_y1 + margin_px
                 inner_y2 = full_y2 - margin_px
                 inner_x1 = full_x1 + margin_px
@@ -321,11 +321,11 @@ class BoardStateExtractor:
                 confidences.append(conf)
                 grid[r].append(symbol)
 
-                # Draw cell inner inspection box (15% margin visualization)
+                # Draw the bounds of the inspected pixels.
                 cv2.rectangle(
                     annotated_warped,
                     (inner_x1, inner_y1),
-                    (inner_x2, inner_y2),
+                    (inner_x2 - 1, inner_y2 - 1),
                     (0, 255, 255),
                     1,
                 )

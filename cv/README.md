@@ -23,7 +23,7 @@ Built with **pure OpenCV and NumPy** (zero heavy ML/deep-learning dependencies) 
                       ┌────────────────────────────────────────┐
                       │         BoardStateExtractor            │
                       │  • 4-Point Perspective Rectification   │
-                      │  • 15% Cell Inset Margin Guard         │
+                      │  • 8% Cell Inset Margin Guard          │
                       │  • 7-Kernel Template Bank Matching     │
                       │  • Euler Topological Hole Detection    │
                       └──────────────────┬─────────────────────┘

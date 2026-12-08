@@ -1,5 +1,5 @@
 {
-  "target_cell": [1, 1],
+  "target_cell": [0, 0],
   "board_center_m": [0.20, 0.0, -0.03],
   "board_cell_size_m": 0.060,
   "size_m": 0.03,

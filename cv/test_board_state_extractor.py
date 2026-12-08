@@ -48,6 +48,18 @@ def test_classify_cell_x() -> None:
     assert conf >= 0.6
 
 
+def test_short_off_center_cross_stroke_in_a_board_cell() -> None:
+    frame = np.full((300, 300, 3), 245, np.uint8)
+    for edge in (100, 200):
+        cv2.line(frame, (edge, 0), (edge, 299), (20,) * 3, 3)
+        cv2.line(frame, (0, edge), (299, edge), (20,) * 3, 3)
+    cv2.line(frame, (11, 21), (40, 63), (20,) * 3, 3)
+    cv2.line(frame, (28, 15), (16, 32), (20,) * 3, 3)
+    cv2.circle(frame, (150, 150), 20, (20,) * 3, 3)
+    corners = np.float32([[0, 0], [299, 0], [299, 299], [0, 299]])
+    assert BoardStateExtractor().extract_state(frame, corners).state_str == "X...O...."
+
+
 def test_classify_cell_o() -> None:
     """Verifies that circular loop strokes are classified as 'O'."""
     extractor = BoardStateExtractor()
