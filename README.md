@@ -1,6 +1,22 @@
 # CS6341 Project: Autonomous Robotic Tic-Tac-Toe
 
-This project detects a physical Tic-Tac-Toe board and plans X strokes for an SO-101 robot arm. The detector reports nine cells in row-major order. In console gameplay, the human enters O moves and the robot uses minimax to select and physically draw each X. Camera-based move input is a separate integration step.
+This project detects a physical Tic-Tac-Toe board and plans X strokes for an SO-101 robot arm. The detector reports nine cells in row-major order. In camera gameplay, the human draws O on paper, the robot chooses X with minimax, and the camera confirms each drawn move. Console gameplay also accepts O moves by square number.
+
+## Play with the USB camera
+
+From the project root, aim the camera at an empty 3×3 board. Align the board so the camera sees controller cell [0, 0] at the top left, with columns increasing to the right and rows down the image. Stop the standalone detector if it is using the webcam. Camera index 0 was the USB webcam on the development Mac; device numbering can change after reconnecting.
+
+Camera gameplay also hosts the live six-panel CV dashboard. Open the localhost URL printed by the game (usually http://localhost:8080). The first panel shows the camera input and the other panels show how the game reads it. The feed stays live during arm movement and turn prompts. The game and dashboard share one camera connection.
+
+**Try a paper game with just the camera.** Use a Python environment with the packages in `cv/requirements.txt`.
+
+```bash
+python3 control/camera_game.py --camera 0
+```
+
+Draw the suggested X yourself, then draw one O when prompted. The camera must see the expected board for five consecutive frames that agree with its temporal filter. If the board disappears, an earlier mark changes, or two new Os appear, the game waits and prints what the camera sees. Press Ctrl+C to end early.
+
+**Play with the SO-101.** Use the calibrated arm setup and LeRobot environment from the [hardware guide](control/README-hardware.md#6-play-with-the-usb-camera). The arm draws each X, returns home, and waits for the camera to verify the mark. You draw each O on paper.
 
 ## Project index
 

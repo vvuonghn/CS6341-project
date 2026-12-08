@@ -49,17 +49,23 @@ def show_board(board):
     print("\n".join(" | ".join(cells[i:i + 3]) for i in (0, 3, 6)), flush=True)
 
 
-def play(draw_cell):
+def play(draw_cell, vision=None):
     """Call draw_cell(row, column) for X and commit the move after it returns."""
     board = "." * 9
     turn = "X"
     print("Robot plays X first. You play O. Empty squares are numbered 1–9.")
     show_board(board)
+    if vision is not None:
+        vision.wait_for_board(board)
     while True:
         if turn == "X":
             index = choose_x(board)
             print(f"Robot drawing X in square {index + 1}.", flush=True)
             draw_cell(*divmod(index, 3))
+            if vision is not None:
+                vision.wait_for_board(place(board, index, "X"))
+        elif vision is not None:
+            index = vision.read_o(board)
         else:
             try:
                 entry = input("Enter your O square when clear of the arm (1-9, q to quit): ").strip()

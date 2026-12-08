@@ -312,8 +312,10 @@ class SimpleBoardDetector:
         )
 
         # Stage 5 & 6: Contour extraction, Board localization, and ROI inspection
+        # Close small edge gaps where dark grid lines meet a light paper boundary.
+        connected_edges = cv2.morphologyEx(edges_dilated, cv2.MORPH_CLOSE, kernel)
         contours, _ = cv2.findContours(
-            edges_dilated, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
+            connected_edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
         )
 
         best_board: DetectedBoard | None = None

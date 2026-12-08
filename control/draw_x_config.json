@@ -1,7 +1,7 @@
 {
   "target_cell": [1, 1],
   "board_center_m": [0.20, 0.0, -0.03],
-  "board_cell_size_m": 0.065,
+  "board_cell_size_m": 0.060,
   "size_m": 0.03,
   "crossing_fraction_from_bottom": 0.40,
   "lift_m": 0.015,

@@ -1,51 +1,24 @@
 """WSL-friendly Tic-Tac-Toe board detector streaming multi-stage CV pipeline to browser."""
 
 import argparse
+from contextlib import contextmanager
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os
 import signal
-import socket
-import sys
 import threading
 import time
 import cv2
 import numpy as np
 from simple_board_detector import SimpleBoardDetector, open_capture_device
 
-# Shared frame buffer and board state
-latest_jpeg: bytes | None = None
-latest_observed_str: str = "Searching..."
-latest_current_str: str = "Searching..."
-buffer_lock = threading.Lock()
-http_server: "ReusableHTTPServer | None" = None
-
-
-def shutdown_all() -> None:
-    """Terminates server, closes sockets, and exits immediately."""
-    global http_server
-    print("\nStopping detector stream and releasing port 8080...")
-    if http_server is not None:
-        try:
-            http_server.shutdown()
-            http_server.server_close()
-        except Exception:
-            pass
-    os._exit(0)
-
-
 class MJPEGHandler(BaseHTTPRequestHandler):
     """Streams MJPEG frames to any standard web browser."""
 
     def do_GET(self) -> None:
-        global latest_jpeg, latest_observed_str, latest_current_str
-
         if self.path == "/":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
-            with buffer_lock:
-                obs = latest_observed_str
-                cur = latest_current_str
             html = f"""
             <!DOCTYPE html>
             <html>
@@ -57,20 +30,13 @@ class MJPEGHandler(BaseHTTPRequestHandler):
                         p {{ margin: 4px 0 16px 0; color: #aaa; font-size: 0.9rem; }}
                         .stream-container {{ display: inline-block; box-shadow: 0 4px 24px rgba(0,0,0,0.6); border-radius: 8px; overflow: hidden; border: 1px solid #333; }}
                         img {{ display: block; max-width: 95vw; height: auto; }}
-                        .state-badge {{ display: inline-block; margin-top: 12px; padding: 8px 18px; background: #222; border: 1px solid #444; border-radius: 6px; font-family: monospace; font-size: 1.1rem; color: #eee; }}
-                        .state-badge span.val {{ color: #00e676; font-weight: bold; }}
                     </style>
                 </head>
                 <body>
                     <h2>Computer Vision Pipeline: 6 Processing Stages</h2>
-                    <p>Live stream from WSL displaying Preprocessing, Edge Extraction, Rectified 3x3 Grid, and Board State Recognition.</p>
+                    <p>Live camera feed displaying Preprocessing, Edge Extraction, Rectified 3x3 Grid, and Board State Recognition.</p>
                     <div class="stream-container">
                         <img src="/stream.mjpg" />
-                    </div>
-                    <div>
-                        <div class="state-badge">
-                            Observed: <span class="val">{obs}</span> &nbsp;&nbsp;|&nbsp;&nbsp; Current: <span class="val">{cur}</span>
-                        </div>
                     </div>
                 </body>
             </html>
@@ -88,9 +54,9 @@ class MJPEGHandler(BaseHTTPRequestHandler):
             )
             self.end_headers()
 
-            while True:
-                with buffer_lock:
-                    frame_bytes = latest_jpeg
+            while not self.server.stopped.is_set():
+                with self.server.frame_lock:
+                    frame_bytes = self.server.latest_jpeg
 
                 if frame_bytes is not None:
                     try:
@@ -108,7 +74,7 @@ class MJPEGHandler(BaseHTTPRequestHandler):
                     ):
                         break
 
-                time.sleep(0.066)  # ~15 FPS to reduce compute overhead
+                self.server.stopped.wait(0.066)
         else:
             self.send_response(404)
             self.end_headers()
@@ -118,50 +84,49 @@ class MJPEGHandler(BaseHTTPRequestHandler):
         return
 
 
-class ReusableHTTPServer(ThreadingHTTPServer):
-    """Allows immediate address reuse and handles connections concurrently."""
-
+class DashboardServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def server_bind(self) -> None:
-        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if hasattr(socket, "SO_REUSEPORT"):
-            try:
-                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-            except OSError:
-                pass
-        super().server_bind()
+    def __init__(self, address):
+        self.frame_lock = threading.Lock()
+        self.latest_jpeg = None
+        self.stopped = threading.Event()
+        super().__init__(address, MJPEGHandler)
+
+    def publish(self, stages):
+        image = SimpleBoardDetector.create_pipeline_dashboard(stages)
+        ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if ok:
+            with self.frame_lock:
+                self.latest_jpeg = jpeg.tobytes()
 
 
-def get_available_port(preferred_port: int = 8080, max_attempts: int = 20) -> int:
-    """Finds preferred_port or searches sequentially for the next free port."""
-    for port in range(preferred_port, preferred_port + max_attempts):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            try:
-                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                s.bind(("0.0.0.0", port))
-                return port
-            except OSError:
-                continue
-    return preferred_port
-
-
-def run_server(port: int = 8080) -> None:
-    """Runs HTTP server daemon."""
-    global http_server
-    http_server = ReusableHTTPServer(("0.0.0.0", port), MJPEGHandler)
-    http_server.serve_forever()
+@contextmanager
+def serve_dashboard(host="127.0.0.1", port=8080):
+    for candidate in range(port, min(port + 20, 65536)):
+        try:
+            server = DashboardServer((host, candidate))
+            break
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+    else:
+        raise OSError(f"No free dashboard port starting at {port}")
+    with server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            print(f"Camera dashboard: http://localhost:{server.server_port}", flush=True)
+            yield server
+        finally:
+            server.stopped.set()
+            server.shutdown()
+            worker.join()
 
 
 def main() -> None:
     """Captures video, computes CV pipeline stages, and updates stream buffer."""
-    global latest_jpeg
-
-    # Register OS signals for instant shutdown on Ctrl+C
-    signal.signal(signal.SIGINT, lambda s, f: shutdown_all())
-    signal.signal(signal.SIGTERM, lambda s, f: shutdown_all())
-
     parser = argparse.ArgumentParser(
         description="WSL-friendly Tic-Tac-Toe detector streaming CV pipeline to browser."
     )
@@ -186,25 +151,23 @@ def main() -> None:
         help="HTTP web server port (default: 8080)",
     )
 
+    parser.add_argument("--host", default="0.0.0.0", help="Address for the dashboard to listen on")
     args = parser.parse_args()
     preferred_port = args.legacy_port if args.legacy_port is not None else args.port
     camera_source: int | str = (
         int(args.camera) if args.camera.isdigit() else args.camera
     )
 
-    active_port = get_available_port(preferred_port)
-    if active_port != preferred_port:
-        print(f"\n[NOTICE] Port {preferred_port} is busy. Automatically falling back to port {active_port}.")
+    def stop(signum, frame):
+        raise KeyboardInterrupt
 
-    # Start MJPEG HTTP server in background thread
-    server_thread = threading.Thread(target=run_server, args=(active_port,), daemon=True)
-    server_thread.start()
-    print("==========================================================")
-    print("Multi-Stage Pipeline Dashboard running at:")
-    print(f"👉 http://localhost:{active_port}")
-    print(f"📹 Camera Source: {camera_source}")
-    print("==========================================================")
+    signal.signal(signal.SIGTERM, stop)
+    print(f"Camera source: {camera_source}", flush=True)
+    with serve_dashboard(args.host, preferred_port) as dashboard:
+        stream_camera(camera_source, dashboard)
 
+
+def stream_camera(camera_source, dashboard):
     detector = SimpleBoardDetector()
     cap, opened = open_capture_device(camera_source)
 
@@ -265,20 +228,7 @@ def main() -> None:
                 flush=True,
             )
 
-            with buffer_lock:
-                latest_observed_str = stages.observed_state
-                latest_current_str = stages.current_state
-
-            # Combine stages into a 2x3 labeled dashboard image
-            dashboard_img = SimpleBoardDetector.create_pipeline_dashboard(stages)
-
-            # Compress dashboard to JPEG for browser streaming
-            success, encoded_img = cv2.imencode(
-                ".jpg", dashboard_img, [int(cv2.IMWRITE_JPEG_QUALITY), 80]
-            )
-            if success:
-                with buffer_lock:
-                    latest_jpeg = encoded_img.tobytes()
+            dashboard.publish(stages)
 
             time.sleep(0.066)  # Limit loop to ~15 FPS to conserve CPU
 
@@ -287,7 +237,7 @@ def main() -> None:
     finally:
         if cap.isOpened():
             cap.release()
-        shutdown_all()
+
 
 
 if __name__ == "__main__":

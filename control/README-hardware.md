@@ -106,3 +106,20 @@ Type `MOVE` when clear of the arm. The robot plays X first, opens in the center,
 ```
 
 Square 1 is controller cell [0, 0]. Columns increase toward +X and rows toward −Y in the arm's base frame. The console shows both players' moves and announces the result. Enter `q` at the O prompt to end early. As with the other drawing tasks, feedback stays active after play ends. Press Ctrl+C to disconnect.
+
+## 6. Play with the USB camera
+
+Connect the USB webcam to the computer running the controller. In the same LeRobot environment, check that `python3 -c "import cv2, numpy"` succeeds. Use the measured board configuration, verified paths, arm port, and calibration ID from the preceding sections. The camera reads moves in image order. Before enabling motion, verify that square 1 in the image is physical cell [0, 0] and square 2 is [0, 1]. Secure the camera and board in that orientation.
+
+From the control directory, try `python3 camera_game.py --camera 0` to play on paper and check recognition. End that process before starting arm gameplay. Use the USB camera index for your host.
+
+```bash
+python3 so101_control.py --task play --camera 0 --port "$ARM_PORT" --id "$ARM_ID" \
+  --draw-config "$BOARD_CONFIG" --urdf so101_new_calib.urdf --speed 5
+```
+
+Camera gameplay also hosts the live six-panel CV dashboard. Open the localhost URL printed by the game (usually http://localhost:8080). The first panel shows the camera input and the other panels show how the game reads it. The feed stays live during arm movement and turn prompts. The game and dashboard share one camera connection.
+
+Start with an empty board. Type `MOVE` at startup. Before each X, check the announced square and press Enter when clear of the arm. Wait for the arm to return home and the camera to confirm its X before drawing your O at the prompt. The camera identifies the new O and the game announces the next square or the result. If recognition stalls, the console reports the observed board; check framing, glare, mark visibility, and orientation. Ctrl+C stops the session.
+
+In the ROS simulation, `--sim --task play --camera 0` uses the same turn logic. The camera must be available inside the simulation environment. Draw the simulated X on the paper yourself so the camera can confirm it.

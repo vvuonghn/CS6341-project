@@ -243,12 +243,14 @@ def draw_board(robot, jobs, on_cell=None, on_sample=None, duration=MOTION_DURATI
     print("All nine cells complete. Robot is back at its initial pose.", flush=True)
 
 
-def play_game(robot, model, config, jobs, start, observer, duration):
+def play_game(robot, model, config, jobs, start, observer, duration, camera=None, *, physical=False):
     from tictactoe import play
 
     by_cell = {tuple(job["cell"]): job for job in jobs}
 
     def draw_cell(row, column):
+        if physical and camera is not None:
+            input(f"Square {3 * row + column + 1}: press Enter when clear for X (Ctrl+C to stop): ")
         job = by_cell[row, column]
         measured = read_joints(robot)
         validate_board_transfers(model, config, [job], measured)
@@ -256,7 +258,13 @@ def play_game(robot, model, config, jobs, start, observer, duration):
         draw_x(robot, job["plan"], on_sample=observer.record_sample, duration=duration)
         move_to_start(robot, start, duration=duration)
 
-    play(draw_cell)
+    if camera is None:
+        play(draw_cell)
+    else:
+        from camera_game import open_board_camera
+
+        with open_board_camera(camera) as vision:
+            play(draw_cell, vision)
 
 
 # Cartesian path planning and validation
@@ -517,6 +525,7 @@ def parse_args(argv=None):
     parser.add_argument("--id", help="Physical robot calibration ID")
     parser.add_argument("--sim", action="store_true", help="Use the ROS simulation adapter")
     parser.add_argument("--task", choices=("read", "live", "jog", "move", "move-board", "draw-x", "draw-board", "play"), default="move")
+    parser.add_argument("--camera", type=int, help="Use this camera index for O moves and X verification in play")
     parser.add_argument("--jog-deg", type=float, default=2.0, help="Physical shoulder-pan test offset; maximum 5 deg")
     parser.add_argument("--live-port", type=int, default=5002, help="Read-only physical feedback server port")
     parser.add_argument("--joint-map", type=Path, help="Measured URDF signs/offsets JSON for commands and feedback")
@@ -527,6 +536,8 @@ def parse_args(argv=None):
     parser.add_argument("--timeout", type=float, default=10.0, help="Seconds to wait for endpoint arrival")
     parser.add_argument("--check", action="store_true", help="Validate paths without starting ROS")
     args = parser.parse_args(argv)
+    if args.camera is not None and (args.task != "play" or args.camera < 0):
+        parser.error("--camera requires --task play and a nonnegative camera index")
     if args.task in ("read", "live", "jog"):
         if args.sim or args.check:
             parser.error(f"{args.task} connects to the physical robot; omit --sim and --check")
@@ -612,7 +623,7 @@ def run_physical_drawing(args, config, model, jobs):
                     print(f"Visit cell {job['cell']} (pen up).", flush=True)
                     move_to_cell_and_return(robot, job["plan"], duration=args.duration)
             elif args.task == "play":
-                play_game(robot, model, config, jobs, start, bridge, args.duration)
+                play_game(robot, model, config, jobs, start, bridge, args.duration, args.camera, physical=True)
             elif args.task == "draw-board":
                 draw_board(robot, jobs, on_cell=bridge.begin_cell,
                            on_sample=bridge.record_sample, duration=args.duration)
@@ -701,7 +712,7 @@ def main(argv=None):
                 print(f"Visit cell {job['cell']} (pen up).", flush=True)
                 move_to_cell_and_return(robot, job["plan"], duration=args.duration)
         elif args.task == "play":
-            play_game(robot, model, config, jobs, read_joints(robot), scene, args.duration)
+            play_game(robot, model, config, jobs, read_joints(robot), scene, args.duration, args.camera)
         elif args.task == "draw-board":
             draw_board(
                 robot, jobs, on_cell=scene.begin_cell,
