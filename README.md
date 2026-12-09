@@ -4,19 +4,39 @@ This project detects a physical Tic-Tac-Toe board and plans X strokes for an SO-
 
 ## Play with the USB camera
 
-From the project root, aim the camera at an empty 3×3 board. Align the board so the camera sees controller cell [0, 0] at the top left, with columns increasing to the right and rows down the image. Stop the standalone detector if it is using the webcam. Camera index 0 was the USB webcam on the development Mac; device numbering can change after reconnecting.
+The game reads your O with a small deep-learning model (YOLO26 cell classifier, see [`yolo26/README.md`](yolo26/README.md)). It needs two steps: **calibration**, then **detection**. Camera index 0 was the USB webcam on the development Mac; device numbering can change after reconnecting.
 
-Camera gameplay also hosts the live six-panel CV dashboard. Open the localhost URL printed by the game (usually http://localhost:8080). The first panel shows the camera input and the other panels show how the game reads it. The feed stays live during arm movement and turn prompts. The game and dashboard share one camera connection.
+Put an empty 3×3 paper under the camera, and keep the paper and the camera still.
 
-**Try a paper game with just the camera.** Use a Python environment with the packages in `cv/requirements.txt`.
+### 1. Calibration and detection
+
+Run once, from the project root, in the `lerobot` environment:
 
 ```bash
-python3 control/camera_game.py --camera 0
+python yolo26/gradio_app.py --camera 0
 ```
 
-Draw the suggested X yourself, then draw one O when prompted. The camera must see the expected board for five consecutive frames that agree with its temporal filter. If the board disappears, an earlier mark changes, or two new Os appear, the game waits and prints what the camera sees. Press Ctrl+C to end early.
+Open http://127.0.0.1:7861.
 
-**Play with the SO-101.** Use the calibrated arm setup and LeRobot environment from the [hardware guide](control/README-hardware.md#6-play-with-the-usb-camera). The arm draws each X, returns home, and waits for the camera to verify the mark. You draw each O on paper.
+1. **Calibration:** the page shows the live camera; press **Capture frame (freeze)**, click the 12 points on the border of the grid (top-left corner, clockwise), check the green cells, press **Confirm**. The result is saved in `yolo26/calibration.json`.
+2. **Detection:** right after **Confirm**, the same page shows the live camera and the 3×3 board the model reads (X black, O blue, empty white). Draw a mark on the paper to check that it is read correctly.
+
+Calibrate again only if the paper or the camera moves. Next time press **Use saved calibration**. Press Ctrl+C when done: only one program can use the camera.
+
+### 2. Play with the SO-101
+
+Use the calibrated arm and LeRobot setup from the [hardware guide](control/README-hardware.md#6-play-with-the-usb-camera). From `control/`:
+
+```bash
+python3 so101_control.py --task play --camera 0 --port "$ARM_PORT" --id "$ARM_ID" \
+  --draw-config "$BOARD_CONFIG" --urdf so101_new_calib.urdf --speed 5
+```
+
+Add `--detect-x` to also check, once after each X, that the robot really drew it.
+
+Open http://127.0.0.1:7861 and press **Start game**. The banner shows **Robot turn** while the arm draws, and **Your turn** when it is yours. Draw one O, take your hand away, press **Done drawing - detect**. The model runs only then, on the empty squares. If the paper does not match the game, the page tells you what it sees; fix the paper and press the button again.
+
+The old OpenCV-only paper game is still in `control/camera_game.py` (it does not use the model).
 
 ## Project index
 

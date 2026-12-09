@@ -16,6 +16,13 @@ from simple_board_detector import SimpleBoardDetector
 from web_board_detector import serve_dashboard
 
 
+def board_text(state):
+    """9-character board -> three printed rows; anything else is printed as is."""
+    if not state or len(state) != 9:
+        return state or "no board"
+    return "\n".join(" | ".join(state[i:i + 3]) for i in (0, 3, 6))
+
+
 class BoardCamera:
     def __init__(self, capture, dashboard):
         self.capture = capture
@@ -42,6 +49,7 @@ class BoardCamera:
                 ok, frame = self.capture.read()
                 if not ok:
                     raise RuntimeError("Camera stopped delivering frames.")
+                frame = cv2.rotate(frame, cv2.ROTATE_180)
                 board, stages = self.detector.detect_with_stages(frame)
                 self.dashboard.publish(stages)
                 observed = board.observed_state if board else None
@@ -68,13 +76,13 @@ class BoardCamera:
                 lambda: self.error is not None or (self.streak >= 5 and self.stable in allowed),
                 timeout=3,
             ):
-                print(f"Camera sees {self.observed or 'no board'}. Still waiting.", flush=True)
+                print(f"Camera sees:\n{board_text(self.observed)}\nStill waiting.", flush=True)
             if self.error is not None:
                 raise self.error
             return self.stable
 
     def wait_for_board(self, expected):
-        print(f"Waiting for camera to confirm {expected}.", flush=True)
+        print(f"Waiting for camera to confirm:\n{board_text(expected)}", flush=True)
         self.wait_for({expected})
 
     def read_o(self, board):

@@ -28,7 +28,8 @@ def board_image(state):
         elif mark == "X":
             for dy in (24, -24):
                 cv2.line(frame, (x - 24, y - dy), (x + 24, y + dy), (0,) * 3, 4)
-    return frame
+    # camera_game rotates every frame 180 degrees; pre-rotate so it sees the board upright.
+    return cv2.rotate(frame, cv2.ROTATE_180)
 
 
 class CameraGameTests(unittest.TestCase):
@@ -58,7 +59,7 @@ class CameraGameTests(unittest.TestCase):
             play_game(robot, model, config, jobs, start, observer, 0.1, camera=0, physical=True)
 
         open_camera.assert_called_once_with(0)
-        self.assertEqual([call.args[0] for call in observer.begin_cell.call_args_list], [[1, 1], [0, 2], [2, 0]])
+        self.assertEqual([call.args[0] for call in observer.begin_cell.call_args_list], [[1, 1], [2, 2], [0, 0]])
         self.assertEqual(clear.call_count, 3)
         self.assertTrue(robot.send_action.called)
         self.assertEqual(joints, start)

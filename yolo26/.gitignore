@@ -1,0 +1,6 @@
+frame/
+crop/
+dataset/
+runs/
+.ultralytics/
+outputs/

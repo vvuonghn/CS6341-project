@@ -1,0 +1,19 @@
+{
+  "target_cell": [
+    1,
+    1
+  ],
+  "board_center_m": [
+    0.2,
+    0.0,
+    -0.03
+  ],
+  "pen_z_offset_mm": 25.0,
+  "board_cell_size_m": 0.065,
+  "size_m": 0.045961940777125586,
+  "lift_m": 0.02,
+  "tool_link": "gripper_frame_link",
+  "pen_length_m": 0.04,
+  "speed_m_s": 0.012,
+  "sample_spacing_m": 0.001
+}

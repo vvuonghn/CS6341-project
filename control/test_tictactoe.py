@@ -41,7 +41,7 @@ class GameplayTests(unittest.TestCase):
               patch("so101_control.move_to_start", side_effect=lambda robot, start, **kw: starts.append(start)),
               redirect_stdout(io.StringIO()) as output):
             play_game(Mock(), Mock(), {}, jobs, "home", observer, 1)
-        self.assertEqual(strokes, [4, 2, 6])
+        self.assertEqual(strokes, [4, 8, 0])  # paper squares 5, 3, 7 -> robot cells
         self.assertEqual(starts, ["home"] * 3)
         self.assertIn("occupied", output.getvalue())
         self.assertIn("Robot wins.", output.getvalue())
